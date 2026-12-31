@@ -1,0 +1,16 @@
+{
+  "core": {
+    "version": "0.5.1",
+    "notes": "Wii-Home Core release",
+    "url_ppc": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-ppc",
+    "sha256_ppc": "ad6fbc90e82d7f96f4ac065357b0af8ae0b82c63ae103aabff178fc2b5bf3094",
+    "url_x86_64": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-x86_64",
+    "sha256_x86_64": "87f194273b5e5a216e3764ef09810c27fac98ccd400a1f43dee7980ee4f1152d"
+  },
+  "webui": {
+    "version": "0.5.1",
+    "notes": "Wii-Home WebUI release",
+    "url": "https://github.com/karolyia79/wii-home/releases/download/webui-v0.5.1/wii-home-webui.tar.gz",
+    "sha256": "cbb40d9f1f7a7a8dd9feb75a2351b02b43302359d693205745fd2cdbd16763a2"
+  }
+}

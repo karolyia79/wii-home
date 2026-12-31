@@ -1,0 +1,26 @@
+# Build outputs
+build-host/
+build-wii/
+dist/
+*.o
+*.a
+
+# Runtime data, backups & self-update staging
+backups/
+updates/
+*.bak
+*.new
+*.part
+
+# CRITICAL: Never commit secrets, tokens, passwords or local configs!
+config/*.conf
+config/
+
+# Installed plugins come from wii-home-plugins repo (keep folder only)
+plugins/installed/*.lua
+!plugins/installed/.gitkeep
+
+# Local launcher & OS clutter
+*.zip
+.DS_Store
+Thumbs.db

@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wii-Home</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="login-overlay" class="overlay hidden">
+    <div class="login-box">
+      <h2 id="login-title">Wii-Home</h2>
+      <input id="login-user" data-i18n-placeholder="login.user_ph" placeholder="Felhasználónév" autocomplete="username">
+      <input id="login-pass" type="password" data-i18n-placeholder="login.pass_ph" placeholder="Jelszó" autocomplete="current-password">
+      <div id="login-err" class="err-msg"></div>
+      <button id="btn-login" data-i18n="login.btn">Belépés</button>
+    </div>
+  </div>
+
+  <!-- JSON Szerkesztő Felugró Ablak -->
+  <div id="json-modal" class="overlay hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="json-modal-title" data-i18n="json.modal_new">Új automatizmus (JSON)</h3>
+        <button type="button" class="ghost sm" onclick="closeJsonModal()">✕</button>
+      </div>
+      <textarea id="json-editor" class="json-area" spellcheck="false"></textarea>
+      <div id="json-err" class="err-msg"></div>
+      <div class="form-actions">
+        <button type="button" id="btn-json-save" data-i18n="json.save_btn">Mentés (JSON)</button>
+        <button type="button" class="ghost" onclick="closeJsonModal()" data-i18n="common.cancel">Mégse</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Új Dummy Entitás Felugró Ablak -->
+  <div id="dummy-modal" class="overlay hidden">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-head">
+        <h3 data-i18n="dum.modal_title">Új dummy (virtuális) entitás</h3>
+        <button type="button" class="ghost sm" onclick="closeDummyModal()">✕</button>
+      </div>
+      <label><span data-i18n="dum.type">Típus</span>
+        <select id="dum-type" onchange="updateDummyHint()">
+          <option value="switch" data-i18n="dum.type_switch">Kapcsoló (switch — logikai ki/be)</option>
+          <option value="light" data-i18n="dum.type_light">Világítás (light — ki/be)</option>
+          <option value="sensor" data-i18n="dum.type_sensor">Változó / Szenzor (sensor — szám vagy szöveg)</option>
+        </select>
+      </label>
+      <label><span data-i18n="dum.name">Megjelenített név</span>
+        <input id="dum-name" data-i18n-placeholder="dum.name_ph" placeholder="pl. Éjszakai mód vagy Fűtés engedélyezés">
+      </label>
+      <label><span data-i18n="dum.id">Egyedi azonosító (opcionális — üresen automatikus)</span>
+        <input id="dum-id" data-i18n-placeholder="dum.id_ph" placeholder="pl. switch.ejszakai_mod">
+      </label>
+      <label><span data-i18n="dum.area">Helyiség (válassz listából vagy írj be újat)</span>
+        <input id="dum-area" list="area-datalist" data-i18n-placeholder="dum.area_ph" placeholder="pl. Nappali vagy Nincs megadva">
+      </label>
+      <label><span data-i18n="dum.state">Kezdőérték</span>
+        <input id="dum-state" value="off" placeholder="off / on">
+      </label>
+      <label class="checkbox-row">
+        <input id="dum-show" type="checkbox" checked>
+        <span data-i18n="dev.show_in_room">Látható a helyiségenkénti Dashboard nézetben</span>
+      </label>
+      <div id="dum-err" class="err-msg"></div>
+      <div class="form-actions">
+        <button type="button" id="btn-dummy-create" data-i18n="common.create">Létrehozás</button>
+        <button type="button" class="ghost" onclick="closeDummyModal()" data-i18n="common.cancel">Mégse</button>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="entity-datalist"></datalist>
+  <datalist id="area-datalist"></datalist>
+
+  <header class="topbar">
+    <div class="brand">
+      <span id="brand-name">Wii-Home</span>
+      <span id="top-core-badge" class="badge">Core v0.5.1</span>
+      <span id="top-webui-badge" class="badge-core">UI v0.5.1</span>
+      <button id="topbar-upd-pill" type="button" class="badge-upd-btn hidden" onclick="jumpToUpdates()" data-i18n="topbar.update_btn">⬆ Frissítés</button>
+    </div>
+    <div class="topbar-right">
+      <div class="hw-bar" id="hw-bar">⏰ --:--:-- | CPU: -- | RAM: -- | Core: -- | Lua: --</div>
+      <button id="btn-logout" class="ghost hidden" data-i18n="login.logout">Kilépés</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="dashboard" data-i18n="tab.dashboard">Dashboard</button>
+    <button class="tab" data-tab="devices" data-i18n="tab.devices">Eszközök</button>
+    <button class="tab" data-tab="automations" data-i18n="tab.automations">Automatizmusok</button>
+    <button class="tab" data-tab="settings" data-i18n="tab.settings">Beállítások</button>
+  </nav>
+
+  <main>
+    <!-- 1. DASHBOARD -->
+    <section id="tab-dashboard" class="panel active">
+      <div class="dash-bar">
+        <div class="view-switch">
+          <button class="subtab active" data-dview="rooms" data-i18n="dash.view_rooms">Helyiségenként</button>
+          <button class="subtab" data-dview="all" data-i18n="dash.view_all">Minden</button>
+        </div>
+        <div id="dash-hint" class="card-sub" data-i18n="dash.hint_rooms">Helyiségenkénti nézet (csak a láthatóra állított entitások)</div>
+      </div>
+
+      <div id="dash-rooms-view"></div>
+
+      <div id="dash-all-view" class="hidden">
+        <h2 data-i18n="dash.controls">Vezérlők</h2>
+        <div id="controls-grid" class="grid"></div>
+        <h2 data-i18n="dash.sensors">Szenzorok</h2>
+        <div id="sensors-grid" class="grid"></div>
+      </div>
+    </section>
+
+    <!-- 2. ESZKÖZÖK -->
+    <section id="tab-devices" class="panel">
+      <div class="split-layout">
+        <div class="split-left">
+          <div class="section-head">
+            <h2 data-i18n="dev.list_title">Eszközlista</h2>
+            <button type="button" class="sm" onclick="openDummyModal()" data-i18n="dev.add_dummy">+ Dummy entitás</button>
+          </div>
+          <div id="devices-list" class="list"></div>
+        </div>
+        <div class="split-right">
+          <div id="device-detail" class="detail-box">
+            <div class="empty" data-i18n="dev.select_hint">Válassz ki egy eszközt a bal oldali listából a hozzá tartozó entitások megtekintéséhez.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. AUTOMATIZMUSOK -->
+    <section id="tab-automations" class="panel">
+      <h2 data-i18n="auto.live_title">Élő állapot (óra, szenzorok és kapcsolók)</h2>
+      <div id="auto-live-strip" class="live-strip"></div>
+
+      <h2 id="auto-form-title" data-i18n="auto.form_new">Új automatizmus (egy- vagy többlépcsős feltételfa)</h2>
+      <div class="form-card" style="max-width: 860px;">
+        <label><span data-i18n="auto.rule_name">Szabály neve</span>
+          <input id="auto-name" data-i18n-placeholder="auto.rule_name_ph" placeholder="pl. Esti lámpa (18:00 BE / 23:00 KI) vagy Öntözés">
+        </label>
+
+        <div id="branches-container" class="branches-wrap"></div>
+
+        <div class="form-actions">
+          <button id="btn-add-branch" class="ghost" type="button" data-i18n="auto.add_branch">+ Új lépcső (KÜLÖNBEN HA)</button>
+          <button id="btn-auto-add" type="button" data-i18n="auto.save_rule">Szabály mentése</button>
+          <button id="btn-auto-cancel" class="ghost hidden" type="button" data-i18n="auto.cancel_edit">Szerkesztés megszakítása</button>
+          <button id="btn-auto-json-new" class="ghost" type="button" data-i18n="auto.new_json">{ } Új JSON-ből</button>
+          <button id="btn-auto-demos" class="ghost" type="button" data-i18n="auto.load_demos">Példaszabályok betöltése</button>
+          <span id="msg-auto" class="ok-msg"></span>
+        </div>
+      </div>
+
+      <h2 data-i18n="auto.list_title">Aktív és mentett automatizmusok</h2>
+      <div id="automations-list" class="list"></div>
+    </section>
+
+    <!-- 4. BEÁLLÍTÁSOK -->
+    <section id="tab-settings" class="panel">
+      <div class="subtabs">
+        <button class="subtab active" data-sub="general" data-i18n="subtab.general">Alapbeállítások</button>
+        <button class="subtab" data-sub="areas" data-i18n="subtab.areas">Helyiségek</button>
+        <button class="subtab" data-sub="account" data-i18n="subtab.account">Felhasználói fiók</button>
+        <button class="subtab" data-sub="plugins" data-i18n="subtab.plugins">Pluginek</button>
+        <button class="subtab" data-sub="backup" data-i18n="subtab.backup">Biztonsági mentés</button>
+      </div>
+
+      <!-- 4/A Alapbeállítások -->
+      <div id="sub-general" class="subpanel active">
+        <h2 data-i18n="upd.section_title">Rendszer és Plugin Frissítések (6 óránként automatikus)</h2>
+        <div id="core-update-card" class="form-card" style="max-width:920px;">
+          <div class="form-actions" style="justify-content:space-between;">
+            <div>
+              <strong data-i18n="upd.center_title">Frissítésközpont</strong>
+              <span id="upd-core-arch" class="badge-core">--</span>
+            </div>
+            <div class="item-btns">
+              <button type="button" id="btn-check-all-updates" data-i18n="upd.check_all_btn">Frissítések keresése (Core + WebUI + Pluginek)</button>
+            </div>
+          </div>
+
+          <div class="upd-summary-grid">
+            <!-- 1. CORE -->
+            <div class="upd-info-box" id="box-upd-core">
+              <div class="form-actions" style="justify-content:space-between;">
+                <strong><span data-i18n="upd.core_title">Core (Motor)</span> <span id="upd-core-ver" class="badge">v0.5.1</span></strong>
+                <span id="upd-core-badge" class="badge-on" data-i18n="upd.badge_ok">NAPRAKÉSZ</span>
+              </div>
+              <div id="upd-core-status" style="font-weight:600; font-size:13px;" data-i18n="upd.status_waiting">Ellenőrzésre vár...</div>
+              <div id="upd-core-notes" class="card-sub hidden" style="color:#cbd5e1;"></div>
+              <div id="upd-core-last" class="card-sub">--</div>
+              <div class="item-btns" style="margin-top:6px;">
+                <button type="button" id="btn-core-install" class="btn-update-avail sm hidden">⬆ Core</button>
+                <button type="button" id="btn-core-rollback" class="ghost sm hidden" data-i18n="upd.btn_core_rollback">Visszaállítás (.bak)</button>
+              </div>
+            </div>
+
+            <!-- 2. WEBUI -->
+            <div class="upd-info-box" id="box-upd-webui">
+              <div class="form-actions" style="justify-content:space-between;">
+                <strong><span data-i18n="upd.webui_title">Wii-Home WebUI</span> <span id="upd-webui-ver" class="badge-core">v0.5.1</span></strong>
+                <span id="upd-webui-badge" class="badge-on" data-i18n="upd.badge_ok">NAPRAKÉSZ</span>
+              </div>
+              <div id="upd-webui-status" style="font-weight:600; font-size:13px;" data-i18n="upd.status_waiting">Ellenőrzésre vár...</div>
+              <div id="upd-webui-notes" class="card-sub hidden" style="color:#cbd5e1;"></div>
+              <div id="upd-webui-last" class="card-sub">--</div>
+              <div class="item-btns" style="margin-top:6px;">
+                <button type="button" id="btn-webui-install" class="btn-update-avail sm hidden">⬆ WebUI</button>
+                <button type="button" id="btn-webui-rollback" class="ghost sm hidden" data-i18n="upd.btn_webui_rollback">Visszaállítás (web.bak)</button>
+              </div>
+            </div>
+
+            <!-- 3. PLUGINEK -->
+            <div class="upd-info-box" id="box-upd-plugins">
+              <div class="form-actions" style="justify-content:space-between;">
+                <strong data-i18n="upd.plugins_title">Pluginek</strong>
+                <span id="upd-plug-badge" class="badge-on" data-i18n="upd.badge_ok">NAPRAKÉSZ</span>
+              </div>
+              <div id="upd-plug-status" style="font-weight:600; font-size:13px;" data-i18n="upd.status_waiting">Ellenőrzésre vár...</div>
+              <div id="upd-plug-last" class="card-sub">--</div>
+              <div class="item-btns" style="margin-top:6px;">
+                <button type="button" id="btn-jump-plugins" class="btn-update-avail sm hidden" onclick="jumpToPluginsTab()">⬆ Pluginek</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label style="flex:3;"><span data-i18n="upd.repo_label">Wii-Home Core + WebUI repó (release.json URL)</span>
+              <input id="cfg-core-repo" placeholder="https://raw.githubusercontent.com/karolyia79/wii-home/main/release.json">
+            </label>
+          </div>
+          <div class="form-row" style="gap:18px;">
+            <label class="checkbox-row">
+              <input id="cfg-core-auto" type="checkbox" checked>
+              <span data-i18n="upd.auto_core">Automatikus Core frissítés (6 óránként, SHA-256 + újraindítás)</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="cfg-webui-auto" type="checkbox" checked>
+              <span data-i18n="upd.auto_webui">Automatikus WebUI frissítés (6 óránként, újraindítás nélkül)</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" id="btn-save-core-upd" class="ghost" data-i18n="upd.save_btn">Frissítési beállítások mentése</button>
+            <span id="msg-core-upd" class="ok-msg"></span>
+            <span id="err-core-upd" class="err-msg" style="min-height:0;"></span>
+          </div>
+        </div>
+
+        <h2 data-i18n="set.sys_title">Rendszer beállítások</h2>
+        <div class="form-card">
+          <div>
+            <div style="font-size:13px; color:var(--muted); margin-bottom:6px;" data-i18n="set.lang_label">Felület nyelve (azonnali váltás és automatikus mentés — 0 bájt extra RAM)</div>
+            <div class="form-actions">
+              <div class="view-switch">
+                <button type="button" class="subtab lang-btn active" data-lang="hu" onclick="switchLanguage('hu')">🇭🇺 Magyar</button>
+                <button type="button" class="subtab lang-btn" data-lang="en" onclick="switchLanguage('en')">🇬🇧 English</button>
+              </div>
+              <span id="msg-lang" class="ok-msg"></span>
+            </div>
+          </div>
+
+          <label><span data-i18n="set.home_name">Otthon / Rendszer neve</span>
+            <input id="cfg-home-name" placeholder="Wii-Home">
+          </label>
+          <label><span data-i18n="set.poll_ms">Adatfrissítés (ms)</span>
+            <input id="cfg-poll-ms" type="number" min="500" max="60000" step="500">
+          </label>
+          <label><span data-i18n="set.timezone">Időzóna (időalapú automatizmusokhoz)</span>
+            <select id="cfg-timezone">
+              <option value="CET-1CEST,M3.5.0,M10.5.0/3" data-i18n="set.tz_budapest">Budapest / Közép-európai (CET/CEST)</option>
+              <option value="UTC0" data-i18n="set.tz_utc">UTC (Egyezményes világidő)</option>
+              <option value="SYSTEM" data-i18n="set.tz_system">Rendszer / Konténer alapértelmezett</option>
+            </select>
+          </label>
+          <div class="form-actions">
+            <button id="btn-save-general" data-i18n="common.save">Mentés</button>
+            <span id="msg-general" class="ok-msg"></span>
+          </div>
+        </div>
+
+        <h2 data-i18n="set.hw_title">Hardver és Memória (fejlesztői diagnosztika)</h2>
+        <div id="sys-details" class="grid"></div>
+        <div class="actions">
+          <button id="btn-gc" class="ghost" data-i18n="set.btn_gc">Lua GC futtatása</button>
+          <button id="btn-reload" class="ghost" data-i18n="set.btn_reload">Pluginok újratöltése</button>
+        </div>
+      </div>
+
+      <!-- 4/B Helyiségek -->
+      <div id="sub-areas" class="subpanel">
+        <h2 data-i18n="area.add_title">Új helyiség hozzáadása</h2>
+        <div class="install-box" style="max-width:560px;">
+          <input id="new-area-name" data-i18n-placeholder="area.new_ph" placeholder="pl. Hálószoba, Konyha, Garázs" style="flex:1;">
+          <button id="btn-area-add" type="button" data-i18n="common.add">Hozzáadás</button>
+        </div>
+        <div id="msg-area" class="ok-msg" style="margin-bottom:10px;"></div>
+
+        <h2 data-i18n="area.list_title">Helyiségek listája</h2>
+        <div id="areas-list" class="list"></div>
+      </div>
+
+      <!-- 4/C Felhasználói fiók -->
+      <div id="sub-account" class="subpanel">
+        <h2 data-i18n="acc.title">Felhasználói fiók</h2>
+        <div class="form-card">
+          <label><span data-i18n="acc.user">Felhasználónév</span>
+            <input id="acc-user" placeholder="admin">
+          </label>
+          <label><span data-i18n="acc.pass">Új jelszó (hagyd üresen, ha nem változtatod)</span>
+            <input id="acc-pass" type="password" placeholder="••••••••">
+          </label>
+          <label class="checkbox-row">
+            <input id="acc-enabled" type="checkbox">
+            <span data-i18n="acc.enable">Bejelentkezés kérése a WebUI megnyitásakor (alapértelmezett jelszó: admin)</span>
+          </label>
+          <div class="form-actions">
+            <button id="btn-save-account" data-i18n="acc.save">Fiók mentése</button>
+            <span id="msg-account" class="ok-msg"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4/D Pluginek -->
+      <div id="sub-plugins" class="subpanel">
+        <h2 data-i18n="plug.installer_title">Online Plugin Telepítő</h2>
+        <div class="install-box">
+          <input id="pid" data-i18n-placeholder="plug.pid_ph" placeholder="Plugin név (pl. ha_bridge)">
+          <input id="purl" placeholder="https://raw.githubusercontent.com/.../plugin.lua">
+          <button id="btn-install" data-i18n="common.install">Telepítés</button>
+        </div>
+
+        <h2 data-i18n="plug.repo_title">Plugin Repó &amp; Automatikus frissítésfigyelő (6 óránként)</h2>
+        <div class="form-card" style="max-width:860px; margin-bottom:16px;">
+          <div class="form-row">
+            <label style="flex:3;"><span data-i18n="plug.repo_url">Repó registry.json URL</span>
+              <input id="cfg-plugin-repo" placeholder="https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/registry.json">
+            </label>
+            <button type="button" id="btn-save-repo" class="ghost" data-i18n="plug.repo_save">Repó mentése</button>
+            <button type="button" id="btn-check-updates" data-i18n="plug.check_now">Frissítések ellenőrzése most</button>
+          </div>
+          <div id="repo-status-line" class="card-sub">--</div>
+        </div>
+
+        <h2 data-i18n="plug.list_title">Telepített és beépített pluginok</h2>
+        <div id="plugins-list" class="list"></div>
+
+        <!-- 1) Beépített MQTT Bróker konfiguráció -->
+        <div id="mqtt-config-panel" class="plugin-cfg-panel hidden">
+          <div class="form-card" style="max-width:720px;">
+            <div class="modal-head">
+              <h3 data-i18n="mqtt.title">MQTT Bróker konfiguráció (Beépített)</h3>
+              <button type="button" class="ghost sm" onclick="closePluginPanels()" data-i18n="common.close">Bezárás</button>
+            </div>
+            <label class="checkbox-row">
+              <input id="mqtt-enabled" type="checkbox">
+              <span data-i18n="mqtt.enable">Beépített MQTT bróker engedélyezése</span>
+            </label>
+            <div class="form-row">
+              <label style="flex:1;"><span data-i18n="mqtt.port">MQTT Port</span>
+                <input id="mqtt-port" type="number" min="1024" max="65535" value="1883">
+              </label>
+              <label style="flex:1;"><span data-i18n="mqtt.user">Felhasználónév (üresen nyitott)</span>
+                <input id="mqtt-user" placeholder="wii">
+              </label>
+              <label style="flex:1;"><span data-i18n="mqtt.pass">Jelszó (üresen változatlan)</span>
+                <input id="mqtt-pass" type="password" placeholder="••••••••">
+              </label>
+            </div>
+            <div class="form-actions">
+              <button id="btn-save-mqtt" data-i18n="mqtt.save">Mentés és újraindítás</button>
+              <span id="msg-mqtt" class="ok-msg"></span>
+            </div>
+          </div>
+
+          <div class="form-card" style="max-width:720px; margin-top:14px;">
+            <h3 data-i18n="mqtt.pub_title">MQTT Tesztüzenet küldése</h3>
+            <div class="form-row">
+              <label style="flex:2;"><span data-i18n="mqtt.topic">Topic</span>
+                <input id="mqtt-pub-topic" value="wiihome/sensor/puffer">
+              </label>
+              <label style="flex:1;"><span data-i18n="mqtt.payload">Üzenet (Payload)</span>
+                <input id="mqtt-pub-payload" value="68.5">
+              </label>
+            </div>
+            <label class="checkbox-row">
+              <input id="mqtt-pub-retain" type="checkbox">
+              <span data-i18n="mqtt.retain">Retained üzenet (megőrzés új feliratkozóknak)</span>
+            </label>
+            <div class="form-actions">
+              <button id="btn-mqtt-pub" data-i18n="mqtt.pub_btn">Küldés (Publish)</button>
+              <span id="msg-mqtt-pub" class="ok-msg"></span>
+            </div>
+          </div>
+
+          <h2 data-i18n="mqtt.log_title">Élő MQTT forgalom (utolsó 25 üzenet)</h2>
+          <div id="mqtt-log" class="log-box" data-i18n="mqtt.log_empty">Nincs még MQTT forgalom.</div>
+        </div>
+
+        <!-- 2) Home Assistant Bridge -->
+        <div id="ha-config-panel" class="plugin-cfg-panel hidden">
+          <div class="form-card" style="max-width:860px;">
+            <div class="modal-head">
+              <h3 data-i18n="ha.title">Home Assistant Bridge (HA API Plugin)</h3>
+              <button type="button" class="ghost sm" onclick="closePluginPanels()" data-i18n="common.close">Bezárás</button>
+            </div>
+            <div class="card-sub" data-i18n="ha.hint">A scannelés eredménye csak a böngészőben marad, amíg le nem okézod! A memóriafigyelő garantálja a minimum 5% tartalék RAM-ot.</div>
+
+            <div class="form-row">
+              <label style="flex:2;"><span data-i18n="ha.url">Home Assistant URL</span>
+                <input id="ha-url" placeholder="http://192.168.1.10:8123">
+              </label>
+              <label style="flex:2;"><span><span data-i18n="ha.token">Long-Lived Access Token</span> <span id="ha-tok-hint" class="card-sub"></span></span>
+                <input id="ha-token" type="password" placeholder="eyJhbGciOi...">
+              </label>
+            </div>
+            <div class="form-row">
+              <label style="flex:1;"><span data-i18n="ha.poll">Frissítés (mp)</span>
+                <input id="ha-poll" type="number" min="2" max="3600" value="10">
+              </label>
+              <label style="flex:2;"><span data-i18n="ha.area">Cél helyiség a Wii-Home-ban</span>
+                <input id="ha-area" list="area-datalist" value="Home Assistant">
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" id="btn-ha-scan" data-i18n="ha.scan_btn">HA Scannelés (csak böngészőben)</button>
+              <button type="button" id="btn-ha-save" class="ghost" data-i18n="ha.save_btn">Kiválasztottak mentése (OK)</button>
+              <span id="msg-ha" class="ok-msg"></span>
+            </div>
+            <div id="err-ha" class="err-msg"></div>
+
+            <div class="ram-guard-box" id="ha-ram-box">
+              <div class="ram-guard-head">
+                <span id="ha-ram-text">RAM: --</span>
+                <label class="checkbox-row" style="font-size:11px; gap:6px;">
+                  <input type="checkbox" id="ha-sim-wii" onchange="renderScanList('ha')">
+                  <span data-i18n="ram.sim_wii">Wii 88 MB limit szimulálása (teszt)</span>
+                </label>
+              </div>
+              <div class="ram-bar-bg"><div id="ha-ram-bar" class="ram-bar-fill"></div></div>
+              <div id="ha-ram-warn" class="err-msg" style="min-height:0;"></div>
+            </div>
+
+            <div id="ha-scan-section" class="hidden">
+              <div class="form-row" style="margin-top:6px;">
+                <input id="ha-search" data-i18n-placeholder="scan.search_ph" placeholder="Keresés név vagy entity_id alapján..." style="flex:2;" oninput="renderScanList('ha')">
+                <select id="ha-domain" style="flex:1;" onchange="renderScanList('ha')">
+                  <option value="">All</option>
+                </select>
+                <button type="button" class="ghost sm" onclick="selectFilteredScan('ha')" data-i18n="scan.sel_filtered">Szűrtek kijelölése</button>
+                <button type="button" class="ghost sm" onclick="clearScanSelection('ha')" data-i18n="scan.clear_all">Mind törlése</button>
+              </div>
+              <div id="ha-scan-list" class="scan-list"></div>
+            </div>
+
+            <h2><span data-i18n="ha.saved_title">Aktuálisan mentett / kiválasztott HA entitások</span> (<span id="ha-saved-cnt">0</span>)</h2>
+            <div id="ha-saved-list" class="saved-tags"></div>
+          </div>
+        </div>
+
+        <!-- 3) Wii-Home API & Peer Bridge -->
+        <div id="wii-api-config-panel" class="plugin-cfg-panel hidden">
+          <div class="form-card" style="max-width:860px;">
+            <div class="modal-head">
+              <h3 data-i18n="wapi.title1">Wii-Home API &amp; Peer Bridge — 1. Saját kimenő API (HA / másik Wii-Home felé)</h3>
+              <button type="button" class="ghost sm" onclick="closePluginPanels()" data-i18n="common.close">Bezárás</button>
+            </div>
+            <label class="checkbox-row">
+              <input id="wapi-enabled" type="checkbox" checked>
+              <span><span data-i18n="wapi.enable">Kimenő REST API engedélyezése</span> (<code>/api/ext/states</code>, <code>/api/ext/services/...</code>)</span>
+            </label>
+            <div class="form-row">
+              <label style="flex:2;"><span data-i18n="wapi.token">API Kulcs (Bearer Token / X-API-Key)</span>
+                <input id="wapi-token" placeholder="wii-api-key">
+              </label>
+              <button type="button" class="ghost" onclick="generateApiToken()" data-i18n="wapi.new_key">Új kulcs</button>
+              <button type="button" class="ghost" onclick="copyTextValue('wapi-token')" data-i18n="common.copy">Másolás</button>
+            </div>
+            <label><span data-i18n="wapi.export_label">Exportált helyi entitások</span>
+              <select id="wapi-export-mode" onchange="toggleExportPicker()">
+                <option value="all" data-i18n="wapi.export_all">Minden helyi entitás (ajánlott)</option>
+                <option value="selected" data-i18n="wapi.export_sel">Csak a kiválasztottak</option>
+              </select>
+            </label>
+            <div id="wapi-export-picker" class="scan-list hidden" style="max-height:180px;"></div>
+
+            <div class="form-actions">
+              <button type="button" id="btn-wapi-save" data-i18n="wapi.save_btn">API és Peer beállítások mentése (OK)</button>
+              <button type="button" class="ghost" onclick="testOwnExtApi()" data-i18n="wapi.test_btn">Saját API teszt</button>
+              <span id="msg-wapi" class="ok-msg"></span>
+            </div>
+            <div id="err-wapi" class="err-msg"></div>
+            <pre id="wapi-test-out" class="code-box hidden"></pre>
+
+            <details style="margin-top:6px;">
+              <summary style="cursor:pointer; color:#7dd3fc; font-size:13px;" data-i18n="wapi.yaml_summary">Home Assistant configuration.yaml példa (kattints a megnyitáshoz)</summary>
+              <pre id="wapi-ha-yaml" class="code-box"></pre>
+            </details>
+          </div>
+
+          <div class="form-card" style="max-width:860px; margin-top:14px;">
+            <h3 data-i18n="peer.title2">2. Távoli Wii-Home Peer (másik Wii-Home entitásainak átvétele)</h3>
+            <div class="card-sub" data-i18n="peer.hint">Másik Wii-Home szerver /api/ext/states végpontjának beolvasása a böngészőbe, 5% RAM tartalék védelemmel.</div>
+            <div class="form-row">
+              <label style="flex:2;"><span data-i18n="peer.url">Távoli Wii-Home URL</span>
+                <input id="peer-url" placeholder="http://192.168.1.50:8080">
+              </label>
+              <label style="flex:2;"><span><span data-i18n="peer.token">Távoli API Kulcs</span> <span id="peer-tok-hint" class="card-sub"></span></span>
+                <input id="peer-token" type="password" data-i18n-placeholder="peer.token_ph" placeholder="távoli szerver API kulcsa">
+              </label>
+            </div>
+            <div class="form-row">
+              <label style="flex:1;"><span data-i18n="ha.poll">Frissítés (mp)</span>
+                <input id="peer-poll" type="number" min="2" max="3600" value="10">
+              </label>
+              <label style="flex:2;"><span data-i18n="ha.area">Cél helyiség a Wii-Home-ban</span>
+                <input id="peer-area" list="area-datalist" value="Távoli Wii-Home">
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="button" id="btn-peer-scan" data-i18n="peer.scan_btn">Távoli Wii-Home scannelése (csak böngészőben)</button>
+              <button type="button" class="ghost" onclick="fillLoopbackPeer()" data-i18n="peer.loopback_btn">Helyi loopback teszt kitöltése</button>
+              <button type="button" id="btn-peer-save" class="ghost" data-i18n="ha.save_btn">Kiválasztottak mentése (OK)</button>
+              <span id="msg-peer" class="ok-msg"></span>
+            </div>
+            <div id="err-peer" class="err-msg"></div>
+
+            <div class="ram-guard-box" id="peer-ram-box">
+              <div class="ram-guard-head">
+                <span id="peer-ram-text">RAM: --</span>
+                <label class="checkbox-row" style="font-size:11px; gap:6px;">
+                  <input type="checkbox" id="peer-sim-wii" onchange="renderScanList('peer')">
+                  <span data-i18n="ram.sim_wii">Wii 88 MB limit szimulálása (teszt)</span>
+                </label>
+              </div>
+              <div class="ram-bar-bg"><div id="peer-ram-bar" class="ram-bar-fill"></div></div>
+              <div id="peer-ram-warn" class="err-msg" style="min-height:0;"></div>
+            </div>
+
+            <div id="peer-scan-section" class="hidden">
+              <div class="form-row" style="margin-top:6px;">
+                <input id="peer-search" data-i18n-placeholder="scan.search_ph" placeholder="Keresés név vagy entity_id alapján..." style="flex:2;" oninput="renderScanList('peer')">
+                <select id="peer-domain" style="flex:1;" onchange="renderScanList('peer')">
+                  <option value="">All</option>
+                </select>
+                <button type="button" class="ghost sm" onclick="selectFilteredScan('peer')" data-i18n="scan.sel_filtered">Szűrtek kijelölése</button>
+                <button type="button" class="ghost sm" onclick="clearScanSelection('peer')" data-i18n="scan.clear_all">Mind törlése</button>
+              </div>
+              <div id="peer-scan-list" class="scan-list"></div>
+            </div>
+
+            <h2><span data-i18n="peer.saved_title">Aktuálisan mentett / kiválasztott Peer entitások</span> (<span id="peer-saved-cnt">0</span>)</h2>
+            <div id="peer-saved-list" class="saved-tags"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4/E Biztonsági mentés -->
+      <div id="sub-backup" class="subpanel">
+        <h2 data-i18n="bak.create_title">Mentés létrehozása</h2>
+        <div class="form-card">
+          <label><span data-i18n="bak.target">Mentés célhelye</span>
+            <select id="backup-target">
+              <option value="local" data-i18n="bak.target_local">Helyi mappa (backups/)</option>
+              <option value="sd" data-i18n="bak.target_sd">Wii SD kártya</option>
+              <option value="usb" data-i18n="bak.target_usb">Wii USB meghajtó</option>
+            </select>
+          </label>
+          <div id="backup-path-info" class="card-sub">--</div>
+          <div class="form-actions">
+            <button id="btn-backup-create" data-i18n="bak.create_btn">Biztonsági mentés most</button>
+            <span id="msg-backup" class="ok-msg"></span>
+          </div>
+        </div>
+
+        <h2 data-i18n="bak.list_title">Elérhető mentések a kiválasztott helyen</h2>
+        <div id="backup-list" class="list"></div>
+
+        <h2 data-i18n="bak.paths_title">SD / USB csatolási útvonalak (Wii Linux)</h2>
+        <div class="form-card">
+          <label><span data-i18n="bak.sd_path">SD kártya mentési mappa</span>
+            <input id="cfg-sd-path" placeholder="/mnt/sd/wii-home-backups">
+          </label>
+          <label><span data-i18n="bak.usb_path">USB meghajtó mentési mappa</span>
+            <input id="cfg-usb-path" placeholder="/mnt/usb/wii-home-backups">
+          </label>
+          <div class="form-actions">
+            <button id="btn-save-bpaths" class="ghost" data-i18n="bak.save_paths">Útvonalak mentése</button>
+            <span id="msg-bpaths" class="ok-msg"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

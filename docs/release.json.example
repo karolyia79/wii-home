@@ -1,0 +1,16 @@
+{
+  "core": {
+    "version": "0.5.1",
+    "notes": "Motor optimalizálás és stabilitási javítások",
+    "url_ppc": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-ppc",
+    "sha256_ppc": "",
+    "url_x86_64": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-x86_64",
+    "sha256_x86_64": ""
+  },
+  "webui": {
+    "version": "0.5.1",
+    "notes": "WebUI frissítés (újraindítás nélkül települ)",
+    "url": "https://github.com/karolyia79/wii-home/releases/download/webui-v0.5.1/wii-home-webui.tar.gz",
+    "sha256": ""
+  }
+}

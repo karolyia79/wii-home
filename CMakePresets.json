@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "host",
+      "displayName": "PC (Host teszt)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-host"
+    },
+    {
+      "name": "wii",
+      "displayName": "Wii (PowerPC32 Static)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-wii",
+      "toolchainFile": "${sourceDir}/toolchain-wii.cmake"
+    }
+  ]
+}

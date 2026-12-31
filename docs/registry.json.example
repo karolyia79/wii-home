@@ -1,0 +1,22 @@
+{
+  "plugins": [
+    {
+      "id": "mqtt_broker",
+      "name": "Wii-Home Core (MQTT Bróker)",
+      "version": "0.5.0",
+      "url": ""
+    },
+    {
+      "id": "ha_bridge",
+      "name": "Home Assistant Bridge (HA API)",
+      "version": "1.1.1",
+      "url": "https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/plugins/ha_bridge.lua"
+    },
+    {
+      "id": "wii_api_bridge",
+      "name": "Wii-Home API & Peer Bridge",
+      "version": "1.1.1",
+      "url": "https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/plugins/wii_api_bridge.lua"
+    }
+  ]
+}
