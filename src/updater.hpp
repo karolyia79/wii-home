@@ -8,7 +8,7 @@ struct mg_connection;
 
 class CoreUpdater {
 public:
-    static constexpr const char* CORE_VERSION = "0.5.2";
+    static constexpr const char* CORE_VERSION = "0.5.3";
     static constexpr const char* VERSION      = CORE_VERSION; // Kompatibilitas
     static constexpr const char* WEBUI_VER_FILE = "web/version.txt";
     static const char* arch_name();
