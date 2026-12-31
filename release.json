@@ -9,8 +9,8 @@
   },
   "webui": {
     "version": "0.5.2",
-    "notes": "Wii-Home WebUI v0.5.2 (header sync + 3-tab plugin store)",
-    "url": "https://github.com/karolyia79/wii-home/releases/download/webui-v0.5.2/wii-home-webui.tar.gz",
-    "sha256": "2b42f4b286dff805d790b82e1b2deacb16cd9f9574281711b27e085172e31504"
+    "notes": "Wii-Home WebUI v0.5.2 (GitHub source archive)",
+    "url": "https://github.com/karolyia79/wii-home/archive/refs/tags/webui-v0.5.2.tar.gz",
+    "sha256": ""
   }
 }
