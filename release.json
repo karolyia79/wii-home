@@ -1,16 +1,16 @@
 {
   "core": {
-    "version": "0.5.1",
-    "notes": "Wii-Home Core release",
+    "version": "0.5.3",
+    "notes": "Wii-Home Core v0.5.3 (Mbed TLS 3.6 + TLS 1.3 NewSessionTicket fix)",
     "url_ppc": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-ppc",
     "sha256_ppc": "ad6fbc90e82d7f96f4ac065357b0af8ae0b82c63ae103aabff178fc2b5bf3094",
-    "url_x86_64": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.1/wii-home-x86_64",
-    "sha256_x86_64": "87f194273b5e5a216e3764ef09810c27fac98ccd400a1f43dee7980ee4f1152d"
+    "url_x86_64": "https://github.com/karolyia79/wii-home/releases/download/core-v0.5.3/wii-home-x86_64",
+    "sha256_x86_64": "655133ea82b2ac0d8d8676dffd0af5ee1bce4c8056f53bc5e7a4827594212f67"
   },
   "webui": {
-    "version": "0.5.1",
-    "notes": "Wii-Home WebUI release",
-    "url": "https://github.com/karolyia79/wii-home/releases/download/webui-v0.5.1/wii-home-webui.tar.gz",
-    "sha256": "cbb40d9f1f7a7a8dd9feb75a2351b02b43302359d693205745fd2cdbd16763a2"
+    "version": "0.5.2",
+    "notes": "Wii-Home WebUI v0.5.2 (header sync + 3-tab plugin store)",
+    "url": "https://github.com/karolyia79/wii-home/releases/download/webui-v0.5.2/wii-home-webui.tar.gz",
+    "sha256": "2b42f4b286dff805d790b82e1b2deacb16cd9f9574281711b27e085172e31504"
   }
 }
