@@ -327,27 +327,83 @@
 
       <!-- 4/D Pluginek -->
       <div id="sub-plugins" class="subpanel">
-        <h2 data-i18n="plug.installer_title">Online Plugin Telepítő</h2>
-        <div class="install-box">
-          <input id="pid" data-i18n-placeholder="plug.pid_ph" placeholder="Plugin név (pl. ha_bridge)">
-          <input id="purl" placeholder="https://raw.githubusercontent.com/.../plugin.lua">
-          <button id="btn-install" data-i18n="common.install">Telepítés</button>
+        <div class="plug-tabs">
+          <button type="button" class="plug-tab-btn active" data-ptab="installed" onclick="switchPluginTab('installed')">
+            <span data-i18n="plug.tab_installed">Telepített</span>
+          </button>
+          <button type="button" class="plug-tab-btn" data-ptab="official" onclick="switchPluginTab('official')">
+            <span data-i18n="plug.tab_official">Hivatalos áruház</span>
+            <span id="ptab-off-cnt" class="ptab-cnt">0</span>
+          </button>
+          <button type="button" class="plug-tab-btn" data-ptab="external" onclick="switchPluginTab('external')">
+            <span data-i18n="plug.tab_external">Külső / Fejlesztői pluginek</span>
+            <span id="ptab-ext-cnt" class="ptab-cnt">0</span>
+          </button>
         </div>
 
-        <h2 data-i18n="plug.repo_title">Plugin Repó &amp; Automatikus frissítésfigyelő (6 óránként)</h2>
-        <div class="form-card" style="max-width:860px; margin-bottom:16px;">
-          <div class="form-row">
-            <label style="flex:3;"><span data-i18n="plug.repo_url">Repó registry.json URL</span>
-              <input id="cfg-plugin-repo" placeholder="https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/registry.json">
-            </label>
-            <button type="button" id="btn-save-repo" class="ghost" data-i18n="plug.repo_save">Repó mentése</button>
-            <button type="button" id="btn-check-updates" data-i18n="plug.check_now">Frissítések ellenőrzése most</button>
+        <!-- Fül 1: Telepített és beépített pluginok -->
+        <div id="plugtab-installed" class="plugtab-pane">
+          <div class="plug-head-row">
+            <h2 style="margin:0;" data-i18n="plug.list_title">Telepített és beépített pluginok</h2>
+            <button type="button" id="btn-check-updates" class="sm" data-i18n="plug.check_now">Frissítések ellenőrzése most</button>
           </div>
-          <div id="repo-status-line" class="card-sub">--</div>
+          <div id="repo-status-line" class="card-sub" style="margin-bottom:12px;">--</div>
+          <div id="plugins-list" class="list"></div>
         </div>
 
-        <h2 data-i18n="plug.list_title">Telepített és beépített pluginok</h2>
-        <div id="plugins-list" class="list"></div>
+        <!-- Fül 2: Beépített hivatalos Wii-Home áruház -->
+        <div id="plugtab-official" class="plugtab-pane hidden">
+          <div class="plug-head-row">
+            <div>
+              <h2 style="margin:0;" data-i18n="plug.official_title">Wii-Home Hivatalos Plugin Áruház</h2>
+              <div id="official-repo-status" class="card-sub">--</div>
+            </div>
+            <button type="button" id="btn-refresh-official" class="sm" data-i18n="plug.refresh_catalog">Áruház frissítése</button>
+          </div>
+          <div id="official-catalog-list" class="list" style="margin-top:12px;"></div>
+
+          <details class="form-card" style="max-width:860px; margin-top:16px;">
+            <summary style="cursor:pointer; font-size:13px; color:#94a3b8;" data-i18n="plug.official_adv">Haladó: Hivatalos repó URL módosítása</summary>
+            <div class="form-row" style="margin-top:10px;">
+              <label style="flex:3;"><span data-i18n="plug.repo_url">Repó registry.json URL</span>
+                <input id="cfg-plugin-repo" placeholder="https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/registry.json">
+              </label>
+              <button type="button" id="btn-save-repo" class="ghost" data-i18n="plug.repo_save">Repó mentése</button>
+            </div>
+          </details>
+        </div>
+
+        <!-- Fül 3: Külső / Fejlesztői repók és közvetlen .lua telepítő -->
+        <div id="plugtab-external" class="plugtab-pane hidden">
+          <div class="plug-head-row">
+            <div>
+              <h2 style="margin:0;" data-i18n="plug.ext_title">Külső / Fejlesztői Plugin Repók</h2>
+              <div id="external-repo-status" class="card-sub">--</div>
+            </div>
+            <button type="button" id="btn-refresh-external" class="sm" data-i18n="plug.refresh_catalog">Áruház frissítése</button>
+          </div>
+
+          <div class="form-card" style="max-width:860px; margin:12px 0 16px;">
+            <div class="card-sub" style="margin-bottom:8px;" data-i18n="plug.ext_hint">Adj hozzá saját vagy közösségi registry.json URL-t (pl. GitHub vagy helyi fejlesztői szerver).</div>
+            <div class="form-row">
+              <label style="flex:3;"><span data-i18n="plug.ext_add_label">Külső registry.json URL</span>
+                <input id="ext-repo-url" placeholder="https://raw.githubusercontent.com/.../registry.json">
+              </label>
+              <button type="button" id="btn-add-ext-repo" data-i18n="plug.ext_add_btn">Repó hozzáadása</button>
+            </div>
+            <div id="external-repos-list" style="margin-top:10px;"></div>
+          </div>
+
+          <h2 data-i18n="plug.ext_catalog_title">Külső repókban elérhető pluginok</h2>
+          <div id="external-catalog-list" class="list" style="margin-bottom:20px;"></div>
+
+          <h2 data-i18n="plug.installer_title">Közvetlen .lua telepítő (fejlesztéshez)</h2>
+          <div class="install-box">
+            <input id="pid" data-i18n-placeholder="plug.pid_ph" placeholder="Plugin név (pl. my_sensor)">
+            <input id="purl" placeholder="https://raw.githubusercontent.com/.../plugin.lua">
+            <button id="btn-install" data-i18n="common.install">Telepítés</button>
+          </div>
+        </div>
 
         <!-- 1) Beépített MQTT Bróker konfiguráció -->
         <div id="mqtt-config-panel" class="plugin-cfg-panel hidden">

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 
 struct AppConfig {
     static constexpr const char* CONFIG_DIR  = "config";
@@ -25,8 +26,11 @@ struct AppConfig {
     std::string backup_sd_path  = "/mnt/sd/wii-home-backups";
     std::string backup_usb_path = "/mnt/usb/wii-home-backups";
 
-    // Plugin repo (6 orankenti automatikus frissites ellenorzeshez)
-    std::string plugin_repo_url = "https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/registry.json";
+    // Beepitett hivatalos plugin repo + kulso fejlesztoi repok
+    static constexpr const char* OFFICIAL_PLUGIN_REPO_URL =
+        "https://raw.githubusercontent.com/karolyia79/wii-home-plugins/main/registry.json";
+    std::string plugin_repo_url = OFFICIAL_PLUGIN_REPO_URL;
+    std::vector<std::string> external_plugin_repos;
 
     // Wii-Home Core onfrissites (6 orankenti ellenorzes + automatikus telepites)
     std::string core_repo_url = "https://raw.githubusercontent.com/karolyia79/wii-home/main/release.json";

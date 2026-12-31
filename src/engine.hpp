@@ -36,6 +36,19 @@ struct ExtApiConfig {
 struct PluginUpdateInfo {
     std::string remote_version;
     std::string download_url;
+    bool official = true;
+};
+
+struct PluginCatalogItem {
+    std::string id;
+    std::string name;
+    std::string version;
+    std::string desc;
+    std::string author;
+    std::string category;
+    std::string download_url;
+    std::string repo_url;
+    bool official = true;
 };
 
 class Engine {
@@ -97,11 +110,18 @@ public:
     // Plugin hibak es frissitesek kezelese
     void set_plugin_error(const std::string& id, const std::string& err);
     void clear_plugin_error(const std::string& id);
-    void apply_registry_json(const std::string& json_body, const std::string& status_msg);
+    void apply_registry_json(const std::string& json_body, const std::string& status_msg,
+                             const std::string& repo_url = "");
+    void clear_external_catalog();
+    void append_external_registry_json(const std::string& json_body, const std::string& repo_url);
     void set_repo_check_status(const std::string& status_msg);
+    void set_ext_repo_check_status(const std::string& status_msg);
     std::string plugin_update_url(const std::string& id) const;
     std::string repo_status_json() const;
+    std::string catalog_json(const std::string& official_repo_url,
+                             const std::vector<std::string>& external_repos) const;
     size_t plugin_updates_count() const;
+    static bool is_valid_plugin_id(const std::string& id);
     static int compare_versions(const std::string& v1, const std::string& v2);
 
     void load_ext_api_config();
@@ -159,6 +179,9 @@ private:
     static PluginMeta read_plugin_meta(const std::string& path, const std::string& id);
     static std::string sanitize_field(const std::string& s);
     static std::string slugify(const std::string& s);
+    static std::vector<PluginCatalogItem> parse_registry_items(
+        const std::string& json_body, const std::string& repo_url, bool official);
+    void rebuild_plugin_updates_index();
 
     static Engine* s_instance;
     lua_State* m_lua = nullptr;
@@ -167,8 +190,12 @@ private:
     std::set<std::string> m_disabled_plugins;
     std::map<std::string, std::string> m_plugin_errors;
     std::map<std::string, PluginUpdateInfo> m_plugin_updates;
+    std::vector<PluginCatalogItem> m_official_catalog;
+    std::vector<PluginCatalogItem> m_external_catalog;
     std::string m_last_repo_check = "Még nem volt";
     std::string m_repo_check_status = "Várakozik (6 óránként automatikus)";
+    std::string m_last_ext_repo_check = "Még nem volt";
+    std::string m_ext_repo_check_status = "Nincs külső repó megadva";
     ExtApiConfig m_ext_api;
     std::map<std::string, Device> m_devices;
     std::map<std::string, Entity> m_entities;

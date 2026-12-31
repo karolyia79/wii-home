@@ -237,6 +237,14 @@ int Engine::compare_versions(const std::string& v1, const std::string& v2) {
     return 0;
 }
 
+bool Engine::is_valid_plugin_id(const std::string& id) {
+    if (id.empty() || id.size() > 48 || id == "mqtt_broker") return false;
+    for (unsigned char c : id) {
+        if (!std::isalnum(c) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
 void Engine::set_repo_check_status(const std::string& status_msg) {
     std::time_t now = std::time(nullptr);
     char ts[32] = "";
@@ -247,8 +255,20 @@ void Engine::set_repo_check_status(const std::string& status_msg) {
     m_repo_check_status = status_msg;
 }
 
-void Engine::apply_registry_json(const std::string& json_body, const std::string& status_msg) {
-    m_plugin_updates.clear();
+void Engine::set_ext_repo_check_status(const std::string& status_msg) {
+    std::time_t now = std::time(nullptr);
+    char ts[32] = "";
+    if (std::tm* tm_now = std::localtime(&now)) {
+        std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", tm_now);
+    }
+    m_last_ext_repo_check = ts;
+    m_ext_repo_check_status = status_msg;
+}
+
+std::vector<PluginCatalogItem> Engine::parse_registry_items(
+    const std::string& json_body, const std::string& repo_url, bool official) {
+    std::vector<PluginCatalogItem> items;
+    std::set<std::string> seen;
 
     auto find_json_str = [](const std::string& obj, const char* key) -> std::string {
         std::string needle = std::string("\"") + key + "\"";
@@ -268,9 +288,7 @@ void Engine::apply_registry_json(const std::string& json_body, const std::string
         return out;
     };
 
-    // Minden {...} objektumot megvizsgalunk a registry JSON-ben, amiben van "id" es "version"
     size_t i = 0;
-    size_t parsed_cnt = 0;
     while (i < json_body.size()) {
         auto start = json_body.find('{', i);
         if (start == std::string::npos) break;
@@ -293,7 +311,6 @@ void Engine::apply_registry_json(const std::string& json_body, const std::string
         }
         if (j >= json_body.size()) break;
         std::string obj = json_body.substr(start, j - start + 1);
-        // Ha a kulso gyokerobjektum (pl. {"plugins":[...]}), lepunk befele
         if (obj.find("\"plugins\"") != std::string::npos && obj.find('[') != std::string::npos) {
             i = start + 1;
             continue;
@@ -301,16 +318,59 @@ void Engine::apply_registry_json(const std::string& json_body, const std::string
         std::string pid = find_json_str(obj, "id");
         std::string ver = find_json_str(obj, "version");
         std::string url = find_json_str(obj, "url");
-        if (!pid.empty() && !ver.empty()) {
-            m_plugin_updates[pid] = PluginUpdateInfo{ver, url};
-            ++parsed_cnt;
+        if (is_valid_plugin_id(pid) && !ver.empty() && seen.insert(pid).second) {
+            PluginCatalogItem item;
+            item.id = pid;
+            item.name = find_json_str(obj, "name");
+            if (item.name.empty()) item.name = pid;
+            item.version = ver;
+            item.desc = find_json_str(obj, "desc");
+            item.author = find_json_str(obj, "author");
+            item.category = find_json_str(obj, "category");
+            item.download_url = url;
+            item.repo_url = repo_url;
+            item.official = official;
+            items.push_back(std::move(item));
         }
         i = j + 1;
     }
+    return items;
+}
 
+void Engine::rebuild_plugin_updates_index() {
+    m_plugin_updates.clear();
+    for (const auto& item : m_external_catalog) {
+        m_plugin_updates[item.id] = PluginUpdateInfo{item.version, item.download_url, false};
+    }
+    for (const auto& item : m_official_catalog) {
+        m_plugin_updates[item.id] = PluginUpdateInfo{item.version, item.download_url, true};
+    }
+}
+
+void Engine::apply_registry_json(const std::string& json_body, const std::string& status_msg,
+                                 const std::string& repo_url) {
+    m_official_catalog = parse_registry_items(json_body, repo_url, true);
+    rebuild_plugin_updates_index();
     set_repo_check_status(status_msg.empty()
-        ? ("Rendben (" + std::to_string(parsed_cnt) + " plugin a repóban)")
+        ? ("Rendben (" + std::to_string(m_official_catalog.size()) + " plugin a hivatalos repóban)")
         : status_msg);
+}
+
+void Engine::clear_external_catalog() {
+    m_external_catalog.clear();
+    rebuild_plugin_updates_index();
+}
+
+void Engine::append_external_registry_json(const std::string& json_body, const std::string& repo_url) {
+    auto parsed = parse_registry_items(json_body, repo_url, false);
+    for (auto& item : parsed) {
+        bool dup = false;
+        for (const auto& ex : m_external_catalog) {
+            if (ex.id == item.id && ex.repo_url == item.repo_url) { dup = true; break; }
+        }
+        if (!dup) m_external_catalog.push_back(std::move(item));
+    }
+    rebuild_plugin_updates_index();
 }
 
 std::string Engine::plugin_update_url(const std::string& id) const {
@@ -347,8 +407,62 @@ size_t Engine::plugin_updates_count() const {
 std::string Engine::repo_status_json() const {
     return "{\"last_check\":\"" + json_escape(m_last_repo_check) + "\""
            ",\"status\":\"" + json_escape(m_repo_check_status) + "\""
-           ",\"repo_count\":" + std::to_string(m_plugin_updates.size()) +
+           ",\"repo_count\":" + std::to_string(m_official_catalog.size()) +
+           ",\"ext_count\":" + std::to_string(m_external_catalog.size()) +
            ",\"updates_available\":" + std::to_string(plugin_updates_count()) + "}";
+}
+
+std::string Engine::catalog_json(const std::string& official_repo_url,
+                                 const std::vector<std::string>& external_repos) const {
+    auto render_items = [&](const std::vector<PluginCatalogItem>& list) {
+        std::string out = "[";
+        bool first = true;
+        for (const auto& it : list) {
+            if (!first) out += ",";
+            first = false;
+            std::string path = std::string(PLUGIN_DIR) + "/" + it.id + ".lua";
+            std::error_code ec;
+            bool installed = fs::exists(path, ec);
+            std::string inst_ver;
+            bool upd_avail = false;
+            if (installed) {
+                PluginMeta meta = read_plugin_meta(path, it.id);
+                inst_ver = meta.version;
+                upd_avail = compare_versions(it.version, meta.version) > 0;
+            }
+            out += "{\"id\":\"" + json_escape(it.id) + "\""
+                   ",\"name\":\"" + json_escape(it.name) + "\""
+                   ",\"version\":\"" + json_escape(it.version) + "\""
+                   ",\"desc\":\"" + json_escape(it.desc) + "\""
+                   ",\"author\":\"" + json_escape(it.author) + "\""
+                   ",\"category\":\"" + json_escape(it.category) + "\""
+                   ",\"url\":\"" + json_escape(it.download_url) + "\""
+                   ",\"repo_url\":\"" + json_escape(it.repo_url) + "\""
+                   ",\"official\":" + std::string(it.official ? "true" : "false") +
+                   ",\"installed\":" + std::string(installed ? "true" : "false") +
+                   ",\"installed_version\":\"" + json_escape(inst_ver) + "\""
+                   ",\"update_available\":" + std::string(upd_avail ? "true" : "false") + "}";
+        }
+        return out + "]";
+    };
+
+    std::string ext_urls = "[";
+    for (size_t i = 0; i < external_repos.size(); ++i) {
+        if (i > 0) ext_urls += ",";
+        ext_urls += "\"" + json_escape(external_repos[i]) + "\"";
+    }
+    ext_urls += "]";
+
+    return "{\"official_repo_url\":\"" + json_escape(official_repo_url) + "\""
+           ",\"external_repos\":" + ext_urls +
+           ",\"official_status\":{\"last_check\":\"" + json_escape(m_last_repo_check) + "\""
+           ",\"status\":\"" + json_escape(m_repo_check_status) + "\""
+           ",\"count\":" + std::to_string(m_official_catalog.size()) + "}"
+           ",\"external_status\":{\"last_check\":\"" + json_escape(m_last_ext_repo_check) + "\""
+           ",\"status\":\"" + json_escape(m_ext_repo_check_status) + "\""
+           ",\"count\":" + std::to_string(m_external_catalog.size()) + "}"
+           ",\"official\":" + render_items(m_official_catalog) +
+           ",\"external\":" + render_items(m_external_catalog) + "}";
 }
 
 void Engine::load_ext_api_config() {
@@ -1171,6 +1285,7 @@ std::string Engine::plugins_json(bool mqtt_enabled, bool mqtt_running, int mqtt_
                        "\"update_available\":" + std::string(mqtt_upd_avail ? "true" : "false") + ","
                        "\"remote_version\":\"" + json_escape(mqtt_rem_ver) + "\","
                        "\"update_url\":\"\","
+                       "\"source\":\"builtin\","
                        "\"status\":\"" + json_escape(status) + "\"}";
 
     fs::create_directories(PLUGIN_DIR);
@@ -1206,6 +1321,11 @@ std::string Engine::plugins_json(bool mqtt_enabled, bool mqtt_running, int mqtt_
         }
 
         std::string p_status = !en ? "Kikapcsolva" : (has_err ? "Hibás működés" : "Aktív");
+        std::string p_source = "local";
+        for (const auto& ci : m_official_catalog) { if (ci.id == id) { p_source = "official"; break; } }
+        if (p_source == "local") {
+            for (const auto& ci : m_external_catalog) { if (ci.id == id) { p_source = "external"; break; } }
+        }
 
         json += ",{\"id\":\"" + json_escape(id) + "\""
                 ",\"name\":\"" + json_escape(meta.name) + "\""
@@ -1220,6 +1340,7 @@ std::string Engine::plugins_json(bool mqtt_enabled, bool mqtt_running, int mqtt_
                 ",\"update_available\":" + (upd_avail ? "true" : "false") +
                 ",\"remote_version\":\"" + json_escape(rem_ver) + "\""
                 ",\"update_url\":\"" + json_escape(upd_url) + "\""
+                ",\"source\":\"" + p_source + "\""
                 ",\"status\":\"" + json_escape(p_status) + "\"}";
     }
     return json + "]";

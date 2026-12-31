@@ -1,3 +1,4 @@
+#include "ca_bundle.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -38,10 +39,15 @@ struct DownloadJob {
 };
 
 struct RepoCheckJob {
-    std::string url;
-    unsigned long web_client_id;
-    uint64_t start_ms;
-    bool finished = false;
+    std::vector<std::string> urls;
+    std::vector<bool> is_official;
+    size_t index = 0;
+    size_t ext_total = 0;
+    size_t ext_ok = 0;
+    size_t ext_err = 0;
+    unsigned long web_client_id = 0;
+    uint64_t start_ms = 0;
+    bool step_done = false;
 };
 
 static bool g_repo_check_running = false;
@@ -212,7 +218,7 @@ static void lua_http_handler(struct mg_connection* c, int ev, void* ev_data) {
 
     if (ev == MG_EV_CONNECT) {
         if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
             opts.name = mg_url_host(job->url.c_str());
             mg_tls_init(c, &opts);
         }
@@ -302,7 +308,7 @@ static void proxy_scan_handler(struct mg_connection* c, int ev, void* ev_data) {
 
     if (ev == MG_EV_CONNECT) {
         if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
             opts.name = mg_url_host(job->url.c_str());
             mg_tls_init(c, &opts);
         }
@@ -376,7 +382,7 @@ static void dl_handler(struct mg_connection* c, int ev, void* ev_data) {
     };
     if (ev == MG_EV_CONNECT) {
         if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
             opts.name = mg_url_host(job->url.c_str());
             mg_tls_init(c, &opts);
         }
@@ -401,18 +407,35 @@ static void dl_handler(struct mg_connection* c, int ev, void* ev_data) {
         auto* hm = static_cast<struct mg_http_message*>(ev_data);
         int status = mg_http_status(hm);
         if (status == 200 && hm->body.len > 0) {
-            fs::create_directories(Engine::PLUGIN_DIR);
-            std::ofstream out(std::string(Engine::PLUGIN_DIR) + "/" + job->id + ".lua", std::ios::binary);
-            out.write(hm->body.buf, hm->body.len);
-            out.close();
-            g_engine.reload();
-            reply_web(200, "{\"ok\":true}");
+            if (!Engine::is_valid_plugin_id(job->id)) {
+                reply_web(400, "{\"ok\":false,\"error\":\"Ervenytelen plugin azonosito.\"}");
+            } else {
+                fs::create_directories(Engine::PLUGIN_DIR);
+                std::string final_path = std::string(Engine::PLUGIN_DIR) + "/" + job->id + ".lua";
+                std::string tmp_path = final_path + ".tmp";
+                std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+                out.write(hm->body.buf, hm->body.len);
+                out.close();
+                std::error_code ec;
+                if (out.good()) {
+                    fs::rename(tmp_path, final_path, ec);
+                }
+                if (!out.good() || ec) {
+                    fs::remove(tmp_path, ec);
+                    reply_web(500, "{\"ok\":false,\"error\":\"Nem sikerult menteni a plugin fajlt.\"}");
+                } else {
+                    g_engine.reload();
+                    reply_web(200, "{\"ok\":true}");
+                }
+            }
         } else {
             reply_web(502, "{\"ok\":false,\"error\":\"Tavoli HTTP hiba: " + std::to_string(status) + "\"}");
         }
         c->is_closing = 1;
     } else if (ev == MG_EV_ERROR) {
-        reply_web(502, "{\"ok\":false,\"error\":\"Nem sikerult elerni a frissitesi szervert.\"}");
+        const char* emsg = ev_data ? static_cast<const char*>(ev_data) : "ismeretlen hiba";
+        std::cout << "[PLUGIN DL] Hiba (" << job->url << "): " << emsg << "\n";
+        reply_web(502, "{\"ok\":false,\"error\":\"Letoltesi hiba: " + Engine::json_escape(emsg) + "\"}");
         c->is_closing = 1;
     } else if (ev == MG_EV_CLOSE) {
         if (!job->replied) {
@@ -423,27 +446,63 @@ static void dl_handler(struct mg_connection* c, int ev, void* ev_data) {
     }
 }
 
-// --- PLUGIN REPO ELLENORZES (6 ORANKENT + KEZI) ---
+// --- PLUGIN REPO ELLENORZES (HIVATALOS + KULSO REPOK, 6 ORANKENT + KEZI) ---
+static void repo_check_handler(struct mg_connection* c, int ev, void* ev_data);
+
+static void advance_repo_job(struct mg_mgr* mgr, RepoCheckJob* job) {
+    while (job->index < job->urls.size()) {
+        const std::string& cur_url = job->urls[job->index];
+        bool is_off = job->is_official[job->index];
+        job->start_ms = mg_millis();
+        job->step_done = false;
+        struct mg_connection* conn = mg_http_connect(mgr, cur_url.c_str(), repo_check_handler, job);
+        if (conn) {
+            return;
+        }
+        if (is_off) {
+            g_engine.set_repo_check_status("Nem indítható a repó kapcsolat");
+        } else {
+            job->ext_err++;
+        }
+        job->index++;
+    }
+
+    if (job->ext_total > 0) {
+        if (job->ext_err == 0) {
+            g_engine.set_ext_repo_check_status(
+                "Rendben (" + std::to_string(job->ext_ok) + " külső repó ellenőrizve)");
+        } else {
+            g_engine.set_ext_repo_check_status(
+                "Részleges (" + std::to_string(job->ext_ok) + " OK, " + std::to_string(job->ext_err) + " hiba)");
+        }
+    }
+
+    if (job->web_client_id != 0) {
+        struct mg_connection* wc = find_conn_by_id(mgr, job->web_client_id);
+        if (wc) {
+            std::string resp = "{\"ok\":true,\"repo\":" + g_engine.repo_status_json() +
+                               ",\"catalog\":" + g_engine.catalog_json(g_config.plugin_repo_url, g_config.external_plugin_repos) + "}";
+            mg_http_reply(wc, 200, "Content-Type: application/json\r\n", "%s", resp.c_str());
+        }
+    }
+    g_repo_check_running = false;
+    delete job;
+}
+
 static void repo_check_handler(struct mg_connection* c, int ev, void* ev_data) {
     auto* job = static_cast<RepoCheckJob*>(c->fn_data);
-    if (!job) return;
-    auto finish_web = [&](int code, const std::string& extra) {
-        if (job->finished) return;
-        job->finished = true;
-        if (job->web_client_id != 0) {
-            struct mg_connection* wc = find_conn_by_id(c->mgr, job->web_client_id);
-            if (wc) mg_http_reply(wc, code, "Content-Type: application/json\r\n", "%s", extra.c_str());
-        }
-    };
+    if (!job || job->index >= job->urls.size()) return;
+    const std::string cur_url = job->urls[job->index];
+    const bool is_off = job->is_official[job->index];
 
     if (ev == MG_EV_CONNECT) {
-        if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
-            opts.name = mg_url_host(job->url.c_str());
+        if (mg_url_is_ssl(cur_url.c_str())) {
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
+            opts.name = mg_url_host(cur_url.c_str());
             mg_tls_init(c, &opts);
         }
-        std::string host_hdr = format_host_header(job->url);
-        std::string req = "GET " + std::string(mg_url_uri(job->url.c_str())) + " HTTP/1.1\r\n"
+        std::string host_hdr = format_host_header(cur_url);
+        std::string req = "GET " + std::string(mg_url_uri(cur_url.c_str())) + " HTTP/1.1\r\n"
                           "Host: " + host_hdr + "\r\n"
                           "User-Agent: Wii-Home/0.5.1\r\n"
                           "Accept: application/json\r\n"
@@ -452,14 +511,16 @@ static void repo_check_handler(struct mg_connection* c, int ev, void* ev_data) {
         mg_send(c, req.data(), req.size());
     } else if (ev == MG_EV_READ) {
         if (c->recv.len > 131072) {
-            g_engine.set_repo_check_status("Hiba: túl nagy registry.json (>128 KB)");
-            finish_web(200, "{\"ok\":false,\"repo\":" + g_engine.repo_status_json() + "}");
+            if (is_off) g_engine.set_repo_check_status("Hiba: túl nagy registry.json (>128 KB)");
+            else job->ext_err++;
+            job->step_done = true;
             c->is_closing = 1;
         }
     } else if (ev == MG_EV_POLL) {
         if (mg_millis() - job->start_ms > 10000) {
-            g_engine.set_repo_check_status("Időtúllépés (a repó nem válaszolt 10 mp alatt)");
-            finish_web(200, "{\"ok\":false,\"repo\":" + g_engine.repo_status_json() + "}");
+            if (is_off) g_engine.set_repo_check_status("Időtúllépés (a repó nem válaszolt 10 mp alatt)");
+            else job->ext_err++;
+            job->step_done = true;
             c->is_closing = 1;
         }
     } else if (ev == MG_EV_HTTP_MSG) {
@@ -467,49 +528,81 @@ static void repo_check_handler(struct mg_connection* c, int ev, void* ev_data) {
         int status = mg_http_status(hm);
         if (status == 200 && hm->body.len > 0) {
             std::string body(hm->body.buf, std::min<size_t>(hm->body.len, 131072));
-            g_engine.apply_registry_json(body, "");
-            std::cout << "[PLUGIN REPO] Frissitesek ellenorizve: " << job->url << "\n";
-            finish_web(200, "{\"ok\":true,\"repo\":" + g_engine.repo_status_json() + "}");
+            if (is_off) {
+                g_engine.apply_registry_json(body, "", cur_url);
+                std::cout << "[PLUGIN REPO] Hivatalos repo frissitve: " << cur_url << "\n";
+            } else {
+                g_engine.append_external_registry_json(body, cur_url);
+                job->ext_ok++;
+                std::cout << "[PLUGIN REPO] Kulso repo frissitve: " << cur_url << "\n";
+            }
         } else {
-            g_engine.set_repo_check_status("A repó még nem elérhető (HTTP " + std::to_string(status) + ")");
-            finish_web(200, "{\"ok\":false,\"repo\":" + g_engine.repo_status_json() + "}");
+            if (is_off) g_engine.set_repo_check_status("A repó még nem elérhető (HTTP " + std::to_string(status) + ")");
+            else job->ext_err++;
         }
+        job->step_done = true;
         c->is_closing = 1;
     } else if (ev == MG_EV_ERROR) {
-        g_engine.set_repo_check_status("Nem érhető el a plugin repó (hálózati hiba)");
-        finish_web(200, "{\"ok\":false,\"repo\":" + g_engine.repo_status_json() + "}");
+        const char* emsg = ev_data ? static_cast<const char*>(ev_data) : "ismeretlen hiba";
+        std::cout << "[PLUGIN REPO] Hiba (" << cur_url << "): " << emsg << "\n";
+        if (!job->step_done) {
+            if (is_off) g_engine.set_repo_check_status(std::string("Nem érhető el a plugin repó: ") + emsg);
+            else job->ext_err++;
+            job->step_done = true;
+        }
         c->is_closing = 1;
     } else if (ev == MG_EV_CLOSE) {
-        if (!job->finished) {
-            g_engine.set_repo_check_status("Kapcsolat megszakadt a repó ellenőrzésekor");
-            finish_web(200, "{\"ok\":false,\"repo\":" + g_engine.repo_status_json() + "}");
+        if (!job->step_done) {
+            if (is_off) g_engine.set_repo_check_status("Kapcsolat megszakadt a repó ellenőrzésekor");
+            else job->ext_err++;
         }
-        g_repo_check_running = false;
-        delete job;
         c->fn_data = nullptr;
+        job->index++;
+        advance_repo_job(c->mgr, job);
     }
 }
 
 static bool trigger_repo_check(struct mg_mgr* mgr, unsigned long web_client_id = 0) {
     if (!mgr || g_repo_check_running) return false;
-    std::string url = trim_str(g_config.plugin_repo_url);
-    if (url.empty() || (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)) {
-        g_engine.set_repo_check_status("Nincs érvényes repó URL megadva");
-        return false;
-    }
     MemStats m = sysinfo_mem();
     if (m.avail_pct < 5.0) {
         g_engine.set_repo_check_status("Kihagyva (5% alatti szabad RAM)");
         return false;
     }
-    auto* job = new RepoCheckJob{url, web_client_id, mg_millis(), false};
-    struct mg_connection* conn = mg_http_connect(mgr, url.c_str(), repo_check_handler, job);
-    if (!conn) {
+
+    std::string off_url = trim_str(g_config.plugin_repo_url);
+    if (off_url.empty()) off_url = AppConfig::OFFICIAL_PLUGIN_REPO_URL;
+
+    auto* job = new RepoCheckJob();
+    job->web_client_id = web_client_id;
+
+    if (off_url.rfind("http://", 0) == 0 || off_url.rfind("https://", 0) == 0) {
+        job->urls.push_back(off_url);
+        job->is_official.push_back(true);
+    } else {
+        g_engine.set_repo_check_status("Nincs érvényes repó URL megadva");
+    }
+
+    g_engine.clear_external_catalog();
+    for (const auto& eu : g_config.external_plugin_repos) {
+        std::string cu = trim_str(eu);
+        if (cu.rfind("http://", 0) == 0 || cu.rfind("https://", 0) == 0) {
+            job->urls.push_back(cu);
+            job->is_official.push_back(false);
+            job->ext_total++;
+        }
+    }
+    if (job->ext_total == 0) {
+        g_engine.set_ext_repo_check_status("Nincs külső repó megadva");
+    }
+
+    if (job->urls.empty()) {
         delete job;
-        g_engine.set_repo_check_status("Nem indítható a repó kapcsolat");
         return false;
     }
+
     g_repo_check_running = true;
+    advance_repo_job(mgr, job);
     return true;
 }
 
@@ -1239,13 +1332,71 @@ static void http_handler(struct mg_connection* c, int ev, void* ev_data) {
                           ok ? "true" : "false",
                           Engine::json_escape(err).c_str(),
                           g_updater.webui_status_json().c_str());
+        } else if (mg_match(hm->uri, mg_str("/api/plugins/catalog"), nullptr)) {
+            std::string body = g_engine.catalog_json(g_config.plugin_repo_url, g_config.external_plugin_repos);
+            mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", body.c_str());
+        } else if (mg_match(hm->uri, mg_str("/api/plugins/external_repos/add"), nullptr)) {
+            std::string rurl = clean_line_val(get_body_var_str(hm->body, "url"));
+            if (rurl.empty()) {
+                char qbuf[512] = {};
+                mg_http_get_var(&hm->query, "url", qbuf, sizeof(qbuf));
+                rurl = clean_line_val(qbuf);
+            }
+            if (rurl.rfind("http://", 0) != 0 && rurl.rfind("https://", 0) != 0) {
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n",
+                              "{\"ok\":false,\"error\":\"Csak http:// vagy https:// registry.json URL adhato meg.\"}");
+                return;
+            }
+            if (g_config.external_plugin_repos.size() >= 8) {
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n",
+                              "{\"ok\":false,\"error\":\"Maximum 8 kulso repo adhato hozza.\"}");
+                return;
+            }
+            if (std::find(g_config.external_plugin_repos.begin(), g_config.external_plugin_repos.end(), rurl) ==
+                g_config.external_plugin_repos.end()) {
+                g_config.external_plugin_repos.push_back(rurl);
+                g_config.save();
+            }
+            if (!trigger_repo_check(c->mgr, c->id)) {
+                std::string cat = g_engine.catalog_json(g_config.plugin_repo_url, g_config.external_plugin_repos);
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"ok\":true,\"repo\":%s,\"catalog\":%s}",
+                              g_engine.repo_status_json().c_str(), cat.c_str());
+            }
+            return;
+        } else if (mg_match(hm->uri, mg_str("/api/plugins/external_repos/remove"), nullptr)) {
+            std::string rurl = clean_line_val(get_body_var_str(hm->body, "url"));
+            if (rurl.empty()) {
+                char qbuf[512] = {};
+                mg_http_get_var(&hm->query, "url", qbuf, sizeof(qbuf));
+                rurl = clean_line_val(qbuf);
+            }
+            auto& v = g_config.external_plugin_repos;
+            v.erase(std::remove(v.begin(), v.end(), rurl), v.end());
+            g_config.save();
+            if (v.empty()) {
+                g_engine.clear_external_catalog();
+                g_engine.set_ext_repo_check_status("Nincs külső repó megadva");
+                std::string cat = g_engine.catalog_json(g_config.plugin_repo_url, g_config.external_plugin_repos);
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"ok\":true,\"repo\":%s,\"catalog\":%s}",
+                              g_engine.repo_status_json().c_str(), cat.c_str());
+                return;
+            }
+            if (!trigger_repo_check(c->mgr, c->id)) {
+                std::string cat = g_engine.catalog_json(g_config.plugin_repo_url, g_config.external_plugin_repos);
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"ok\":true,\"repo\":%s,\"catalog\":%s}",
+                              g_engine.repo_status_json().c_str(), cat.c_str());
+            }
+            return;
         } else if (mg_match(hm->uri, mg_str("/api/plugins/repo"), nullptr)) {
             std::string body = "{\"repo_url\":\"" + Engine::json_escape(g_config.plugin_repo_url) + "\""
                                ",\"check_interval_h\":6,\"repo\":" + g_engine.repo_status_json() + "}";
             mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", body.c_str());
         } else if (mg_match(hm->uri, mg_str("/api/plugins/repo/save"), nullptr)) {
             std::string rurl = clean_line_val(get_body_var_str(hm->body, "repo_url"));
-            g_config.plugin_repo_url = rurl;
+            g_config.plugin_repo_url = rurl.empty() ? AppConfig::OFFICIAL_PLUGIN_REPO_URL : rurl;
             g_config.save();
             if (!trigger_repo_check(c->mgr, c->id)) {
                 mg_http_reply(c, 200, "Content-Type: application/json\r\n",
@@ -1297,16 +1448,23 @@ static void http_handler(struct mg_connection* c, int ev, void* ev_data) {
             }
         } else if (mg_match(hm->uri, mg_str("/api/plugins/install"), nullptr)) {
             char id[64] = {}, url[512] = {};
-            mg_http_get_var(&hm->query, "id", id, sizeof(id));
-            mg_http_get_var(&hm->query, "url", url, sizeof(url));
-            if (id[0] && url[0] && std::string(id) != "mqtt_broker") {
-                auto* job = new DownloadJob{id, url, c->id, mg_millis(), false};
-                if (!mg_http_connect(c->mgr, url, dl_handler, job)) {
+            mg_http_get_var(&hm->body, "id", id, sizeof(id));
+            mg_http_get_var(&hm->body, "url", url, sizeof(url));
+            if (!id[0]) mg_http_get_var(&hm->query, "id", id, sizeof(id));
+            if (!url[0]) mg_http_get_var(&hm->query, "url", url, sizeof(url));
+            std::string pid(id);
+            std::string target_url = url[0] ? std::string(url) : g_engine.plugin_update_url(pid);
+            bool valid_url = (target_url.rfind("http://", 0) == 0 || target_url.rfind("https://", 0) == 0);
+            if (Engine::is_valid_plugin_id(pid) && valid_url) {
+                auto* job = new DownloadJob{pid, target_url, c->id, mg_millis(), false};
+                if (!mg_http_connect(c->mgr, target_url.c_str(), dl_handler, job)) {
                     delete job;
-                    mg_http_reply(c, 502, "Content-Type: application/json\r\n", "{\"ok\":false}");
+                    mg_http_reply(c, 502, "Content-Type: application/json\r\n",
+                                  "{\"ok\":false,\"error\":\"Nem indithato a letoltes.\"}");
                 }
             } else {
-                mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"ok\":false}");
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n",
+                              "{\"ok\":false,\"error\":\"Ervenytelen plugin azonosito vagy URL.\"}");
             }
         } else if (mg_match(hm->uri, mg_str("/api/plugins/delete"), nullptr)) {
             char id[64] = {};

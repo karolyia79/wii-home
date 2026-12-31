@@ -1292,6 +1292,7 @@ function jumpToPluginsTab() {
   document.getElementById('sub-plugins')?.classList.add('active');
   loadPlugins();
   loadPluginRepo();
+  loadPluginCatalog();
 }
 
 function startRestartReconnectLoop() {
@@ -1587,9 +1588,159 @@ async function updatePlugin(id, name, builtin, updAvail, remVer, updUrl) {
   }
 }
 
+let _plugAutoChecked = false;
+
+function switchPluginTab(tabName) {
+  ['installed', 'official', 'external'].forEach(k => {
+    document.getElementById('plugtab-' + k)?.classList.toggle('hidden', k !== tabName);
+  });
+  document.querySelectorAll('.plug-tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ptab === tabName);
+  });
+  if (tabName !== 'installed') closePluginPanels();
+  loadPluginCatalog(tabName !== 'installed');
+}
+
+function renderCatalogCards(items, isOfficial) {
+  if (!items || !items.length) {
+    return `<div class="card-sub">${escHtml(isOfficial ? t('plug.official_empty') : t('plug.ext_empty'))}</div>`;
+  }
+  return items.map(it => {
+    const srcBadge = isOfficial
+      ? `<span class="badge-official">${escHtml(t('plug.badge_official'))}</span>`
+      : `<span class="badge-ext">${escHtml(t('plug.badge_external'))}</span>`;
+    const instBadge = it.installed
+      ? (it.update_available
+          ? `<span class="badge-upd">${escHtml(t('plug.badge_new', { ver: it.version }))}</span>`
+          : `<span class="badge-on">${escHtml(t('plug.badge_installed'))}</span>`)
+      : '';
+    const extraMeta = [
+      it.author ? `${t('plug.author')}: ${it.author}` : '',
+      it.category ? it.category : '',
+      !isOfficial && it.repo_url ? it.repo_url : ''
+    ].filter(Boolean).join(' · ');
+
+    let actionBtn = '';
+    if (!it.installed) {
+      actionBtn = `<button class="sm" onclick="installCatalogPlugin('${escAttr(it.id)}','${escAttr(it.url)}','${escAttr(it.name)}',false,'${escAttr(it.version)}',this)">${escHtml(t('common.install'))}</button>`;
+    } else if (it.update_available) {
+      actionBtn = `<button class="btn-update-avail sm" onclick="installCatalogPlugin('${escAttr(it.id)}','${escAttr(it.url)}','${escAttr(it.name)}',true,'${escAttr(it.version)}',this)">${escHtml(t('plug.btn_upd_avail', { ver: it.version }))}</button>`;
+    } else {
+      actionBtn = `<button class="ghost sm" onclick="installCatalogPlugin('${escAttr(it.id)}','${escAttr(it.url)}','${escAttr(it.name)}',true,'${escAttr(it.version)}',this)">${escHtml(t('plug.btn_reinstall'))}</button>`;
+    }
+
+    const verLine = it.installed
+      ? t('plug.cat_ver_inst', { ver: it.version, inst: it.installed_version || '?' })
+      : t('plug.cat_ver', { ver: it.version });
+
+    return `
+      <div class="list-item">
+        <div style="flex:1; min-width:240px;">
+          <strong>${escHtml(it.name)}</strong> <span class="card-sub">(${escHtml(it.id)})</span>${srcBadge}${instBadge}
+          ${it.desc ? `<div class="card-sub">${escHtml(it.desc)}</div>` : ''}
+          <div class="card-sub">${escHtml(verLine)}${extraMeta ? ' | ' + escHtml(extraMeta) : ''}</div>
+        </div>
+        <div class="item-btns">${actionBtn}</div>
+      </div>`;
+  }).join('');
+}
+
+function applyCatalogData(cat) {
+  if (!cat) return;
+  const offList = cat.official || [];
+  const extList = cat.external || [];
+  const offCnt = document.getElementById('ptab-off-cnt');
+  const extCnt = document.getElementById('ptab-ext-cnt');
+  if (offCnt) offCnt.textContent = offList.length;
+  if (extCnt) extCnt.textContent = extList.length;
+
+  const offSt = document.getElementById('official-repo-status');
+  if (offSt && cat.official_status) {
+    offSt.textContent = t('plug.repo_status', {
+      last: translateServerText(cat.official_status.last_check),
+      status: translateServerText(cat.official_status.status)
+    });
+  }
+  const extSt = document.getElementById('external-repo-status');
+  if (extSt && cat.external_status) {
+    extSt.textContent = t('plug.ext_status', {
+      last: translateServerText(cat.external_status.last_check),
+      status: translateServerText(cat.external_status.status)
+    });
+  }
+
+  const offEl = document.getElementById('official-catalog-list');
+  if (offEl) offEl.innerHTML = renderCatalogCards(offList, true);
+  const extEl = document.getElementById('external-catalog-list');
+  if (extEl) extEl.innerHTML = renderCatalogCards(extList, false);
+
+  const reposEl = document.getElementById('external-repos-list');
+  if (reposEl) {
+    const urls = cat.external_repos || [];
+    reposEl.innerHTML = urls.length
+      ? urls.map(u => `
+          <div class="ext-repo-row">
+            <span>${escHtml(u)}</span>
+            <button type="button" class="danger sm" onclick="removeExternalRepo('${escAttr(u)}')">${escHtml(t('common.delete'))}</button>
+          </div>`).join('')
+      : `<div class="card-sub">${escHtml(t('plug.ext_no_repos'))}</div>`;
+  }
+}
+
+async function loadPluginCatalog(autoFetchIfEmpty = false) {
+  try {
+    const cat = await apiFetch('/api/plugins/catalog');
+    applyCatalogData(cat);
+    if (autoFetchIfEmpty && !_plugAutoChecked &&
+        (!cat.official || cat.official.length === 0) &&
+        cat.official_status && cat.official_status.last_check === 'Még nem volt') {
+      _plugAutoChecked = true;
+      await checkPluginUpdatesNow();
+    }
+  } catch (_) {}
+}
+
+async function installCatalogPlugin(id, url, name, isUpdate, ver, btnEl) {
+  if (isUpdate && !confirm(t('plug.confirm_upd', { name, ver }))) return;
+  const origTxt = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = t('plug.installing'); }
+  try {
+    const res = await apiFetch('/api/plugins/install', {
+      method: 'POST',
+      body: new URLSearchParams({ id, url })
+    });
+    if (res.ok) {
+      alert(isUpdate ? t('plug.alert_upd_ok', { name }) : t('plug.alert_inst_ok', { name }));
+      await refreshAll();
+      await loadPluginCatalog();
+    } else {
+      alert(t('plug.alert_upd_err', { err: res.error || '?' }));
+    }
+  } catch (e) {
+    alert(t('plug.alert_upd_err', { err: e.message }));
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = origTxt; }
+  }
+}
+
+async function removeExternalRepo(url) {
+  if (!confirm(t('plug.ext_confirm_rm', { url }))) return;
+  const res = await apiFetch('/api/plugins/external_repos/remove', {
+    method: 'POST',
+    body: new URLSearchParams({ url })
+  });
+  if (res.catalog) applyCatalogData(res.catalog);
+  else await loadPluginCatalog();
+  await loadPlugins();
+}
+
 async function checkPluginUpdatesNow() {
   const st = document.getElementById('repo-status-line');
+  const offSt = document.getElementById('official-repo-status');
+  const extSt = document.getElementById('external-repo-status');
   if (st) st.textContent = t('plug.repo_checking');
+  if (offSt) offSt.textContent = t('plug.repo_checking');
+  if (extSt) extSt.textContent = t('plug.repo_checking');
   try {
     const res = await apiFetch('/api/plugins/check_updates', { method: 'POST' });
     if (st && res.repo) {
@@ -1598,6 +1749,8 @@ async function checkPluginUpdatesNow() {
         status: translateServerText(res.repo.status)
       });
     }
+    if (res.catalog) applyCatalogData(res.catalog);
+    else await loadPluginCatalog();
     await loadPlugins();
   } catch (e) {
     if (st) st.textContent = t('common.error_prefix', { err: e.message });
@@ -1605,6 +1758,22 @@ async function checkPluginUpdatesNow() {
 }
 
 document.getElementById('btn-check-updates').onclick = checkPluginUpdatesNow;
+document.getElementById('btn-refresh-official').onclick = checkPluginUpdatesNow;
+document.getElementById('btn-refresh-external').onclick = checkPluginUpdatesNow;
+document.getElementById('btn-add-ext-repo').onclick = async () => {
+  const inp = document.getElementById('ext-repo-url');
+  const url = inp.value.trim();
+  if (!url) return alert(t('plug.ext_url_req'));
+  const res = await apiFetch('/api/plugins/external_repos/add', {
+    method: 'POST',
+    body: new URLSearchParams({ url })
+  });
+  if (!res.ok) return alert(res.error || t('plug.alert_dl_err'));
+  inp.value = '';
+  if (res.catalog) applyCatalogData(res.catalog);
+  else await loadPluginCatalog();
+  await loadPlugins();
+};
 document.getElementById('btn-save-repo').onclick = async () => {
   const repo_url = document.getElementById('cfg-plugin-repo').value.trim();
   const st = document.getElementById('repo-status-line');
@@ -1619,6 +1788,8 @@ document.getElementById('btn-save-repo').onclick = async () => {
       status: translateServerText(res.repo.status)
     });
   }
+  if (res.catalog) applyCatalogData(res.catalog);
+  else await loadPluginCatalog();
   await loadPlugins();
 };
 
@@ -1630,7 +1801,13 @@ async function loadPlugins() {
         ? 'list-item plugin-box-error'
         : (!p.enabled ? 'list-item plugin-box-disabled' : 'list-item');
 
-      const coreBadge = p.builtin ? `<span class="badge-core">${escHtml(t('plug.badge_builtin'))}</span>` : '';
+      const coreBadge = p.builtin
+        ? `<span class="badge-core">${escHtml(t('plug.badge_builtin'))}</span>`
+        : (p.source === 'official'
+            ? `<span class="badge-official">${escHtml(t('plug.badge_official'))}</span>`
+            : (p.source === 'external'
+                ? `<span class="badge-ext">${escHtml(t('plug.badge_external'))}</span>`
+                : ''));
       const stateBadge = p.has_error
         ? `<span class="badge-err">${escHtml(t('plug.badge_err'))}</span>`
         : (p.enabled
@@ -1685,6 +1862,7 @@ async function deletePlugin(id, name) {
   closePluginPanels();
   await apiFetch('/api/plugins/delete?id=' + encodeURIComponent(id));
   await refreshAll();
+  await loadPluginCatalog();
 }
 
 document.getElementById('btn-install').onclick = async () => {

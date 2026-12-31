@@ -1,3 +1,4 @@
+#include "ca_bundle.hpp"
 #include "updater.hpp"
 #include "engine.hpp"
 #include "mongoose.h"
@@ -411,7 +412,7 @@ void CoreUpdater::check_ev_handler(struct mg_connection* c, int ev, void* ev_dat
 
     if (ev == MG_EV_CONNECT) {
         if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
             opts.name = mg_url_host(job->url.c_str());
             mg_tls_init(c, &opts);
         }
@@ -705,7 +706,7 @@ void CoreUpdater::dl_ev_handler(struct mg_connection* c, int ev, void* /*ev_data
 
     if (ev == MG_EV_CONNECT) {
         if (mg_url_is_ssl(job->url.c_str())) {
-            struct mg_tls_opts opts = {};
+            struct mg_tls_opts opts = {}; opts.ca = wii_home_ca_bundle();
             opts.name = mg_url_host(job->url.c_str());
             mg_tls_init(c, &opts);
         }

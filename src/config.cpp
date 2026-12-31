@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "engine.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -69,6 +70,7 @@ void AppConfig::clear_token() {
 
 void AppConfig::load() {
     password_hash = hash_password(username, "admin");
+    external_plugin_repos.clear();
     std::ifstream in(CONFIG_FILE);
     if (!in.is_open()) {
         apply_timezone();
@@ -100,7 +102,13 @@ void AppConfig::load() {
         else if (k == "mqtt_pass") mqtt_pass = v;
         else if (k == "backup_sd_path" && !v.empty()) backup_sd_path = v;
         else if (k == "backup_usb_path" && !v.empty()) backup_usb_path = v;
-        else if (k == "plugin_repo_url") plugin_repo_url = v;
+        else if (k == "plugin_repo_url" && !v.empty()) plugin_repo_url = v;
+        else if (k == "external_plugin_repo" && !v.empty()) {
+            if (external_plugin_repos.size() < 8 &&
+                std::find(external_plugin_repos.begin(), external_plugin_repos.end(), v) == external_plugin_repos.end()) {
+                external_plugin_repos.push_back(v);
+            }
+        }
         else if (k == "core_repo_url") core_repo_url = v;
         else if (k == "core_auto_update") core_auto_update = (v == "1" || v == "true");
         else if (k == "webui_auto_update") webui_auto_update = (v == "1" || v == "true");
@@ -124,7 +132,10 @@ void AppConfig::save() const {
     out << "mqtt_pass=" << mqtt_pass << "\n";
     out << "backup_sd_path=" << backup_sd_path << "\n";
     out << "backup_usb_path=" << backup_usb_path << "\n";
-    out << "plugin_repo_url=" << plugin_repo_url << "\n";
+    out << "plugin_repo_url=" << (plugin_repo_url.empty() ? OFFICIAL_PLUGIN_REPO_URL : plugin_repo_url) << "\n";
+    for (const auto& er : external_plugin_repos) {
+        if (!er.empty()) out << "external_plugin_repo=" << er << "\n";
+    }
     out << "core_repo_url=" << core_repo_url << "\n";
     out << "core_auto_update=" << (core_auto_update ? "1" : "0") << "\n";
     out << "webui_auto_update=" << (webui_auto_update ? "1" : "0") << "\n";
